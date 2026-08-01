@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>相撲トーナメント表シミュレーター</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes champion { 0% { transform: scale(1); } 50% { transform: scale(1.05); } 100% { transform: scale(1); } }
+    @keyframes confetti { 0% { transform: translateY(0) rotate(0deg); opacity: 1; } 100% { transform: translateY(100vh) rotate(720deg); opacity: 0; } }
+    .fade-in { animation: fadeIn 0.4s ease both; }
+    .champion-anim { animation: champion 1s ease infinite; }
+    .confetti-piece { position: fixed; top: -20px; border-radius: 2px; animation: confetti 3s ease-in forwards; pointer-events: none; }
+    .match-cell { transition: all 0.2s; }
+    .match-cell:hover:not(.decided):not(.empty) { transform: scale(1.02); }
+    .bracket-line { border-right: 2px solid rgba(180,130,70,0.4); }
+  </style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-stone-900 via-amber-900 to-red-900 text-white">
+  <div id="confetti-container"></div>
+  <div id="app" class="max-w-5xl mx-auto px-4 py-8"></div>
+
+  <script>
+    const DEFAULT_NAMES_16 = [
+      '白鵬丸','朝青龍','日馬富士','鶴竜龍','稀勢里','琴奨菊','豪栄道','照ノ富士',
+      '高安山','栃ノ心','貴景勝','朝乃山','正代山','御嶽海','若元春','豊昇龍'
+    ];
+
+    let state = {
+      phase: 'setup', // setup | tournament | result
+      size: 8,
+      names: [],
+      bracket: null, // ラウンド配列
+      champion: null,
+      currentRound: 0
+    };
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    function shuffle(arr) {
+      const a = [...arr];
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    }
+
+    function buildBracket(names) {
+      // 最初のラウンドを構築
+      const shuffled = shuffle(names);
+      const matches = [];
+      for (let i = 0; i < shuffled.length; i += 2) {
+        matches.push({ a: shuffled[i], b: shuffled[i+1], winner: null });
+      }
+      return [matches]; // 最初のラウンドのみ
+    }
+
+    function startTournament() {
+      const inputs = document.querySelectorAll('.name-input');
+      const names = Array.from(inputs).map((el, i) => {
+        const v = el.value.trim();
+        return v || DEFAULT_NAMES_16[i] || `力士${i+1}`;
+      });
+
+      state.names = names.slice(0, state.size);
+      state.bracket = buildBracket(state.names);
+      state.phase = 'tournament';
+      state.currentRound = 0;
+      state.champion = null;
+      render();
+    }
+
+    function selectWinner(roundIdx, matchIdx, winner) {
+      const round = state.bracket[roundIdx];
+      round[matchIdx].winner = winner;
+
+      // 全マッチ決定済みかチェック
+      const allDone = round.every(m => m.winner !== null);
+      if (allDone) {
+        const winners = round.map(m => m.winner);
+        if (winners.length === 1) {
+          // 優勝決定
+          state.champion = winners[0];
+          state.phase = 'result';
+          render();
+          launchConfetti();
+          return;
+        }
+        // 次ラウンドを生成
+        const nextMatches = [];
+        for (let i = 0; i < winners.length; i += 2) {
+          nextMatches.push({ a: winners[i], b: winners[i+1], winner: null });
+        }
+        state.bracket.push(nextMatches);
+        state.currentRound = roundIdx + 1;
+      }
+      render();
+    }
+
+    function launchConfetti() {
+      const container = document.getElementById('confetti-container');
+      const colors = ['#FFD700','#FF6B6B','#4ECDC4','#45B7D1','#96CEB4','#FFEAA7'];
+      for (let i = 0; i < 60; i++) {
+        setTimeout(() => {
+          const piece = document.createElement('div');
+          piece.className = 'confetti-piece';
+          piece.style.cssText = `
+            left: ${Math.random() * 100}vw;
+            width: ${6 + Math.random() * 8}px;
+            height: ${6 + Math.random() * 8}px;
+            background: ${colors[Math.floor(Math.random() * colors.length)]};
+            animation-delay: ${Math.random() * 2}s;
+            animation-duration: ${2 + Math.random() * 2}s;
+          `;
+          container.appendChild(piece);
+          setTimeout(() => piece.remove(), 4000);
+        }, i * 50);
+      }
+    }
+
+    function getRoundName(roundIdx, totalRounds) {
+      const remaining = totalRounds - roundIdx;
+      if (remaining === 1) return '決勝';
+      if (remaining === 2) return '準決勝';
+      if (remaining === 3) return '準々決勝';
+      return `${roundIdx + 1}回戦`;
+    }
+
+    function getTotalRounds(size) {
+      return Math.log2(size);
+    }
+
+    function renderSetup() {
+      const totalRounds = getTotalRounds(state.size);
+      return `
+        <div class="fade-in">
+          <!-- タイトル -->
+          <div class="text-center mb-8">
+            <div class="text-5xl mb-3">🏆</div>
+            <h1 class="text-3xl font-bold text-amber-300">相撲トーナメント</h1>
+            <p class="text-amber-100/70 text-sm mt-1">力士名を入力してトーナメントを開始</p>
+          </div>
+
+          <!-- サイズ選択 -->
+          <div class="bg-amber-950/50 border border-amber-700/50 rounded-2xl p-5 mb-6">
+            <h2 class="font-bold text-amber-300 mb-3">🎌 参加人数を選択</h2>
+            <div class="grid grid-cols-3 gap-3">
+              ${[4, 8, 16].map(n => `
+                <button
+                  onclick="setSize(${n})"
+                  aria-label="${n}人トーナメントを選択"
+                  class="py-3 rounded-xl font-bold transition ${state.size === n
+                    ? 'bg-amber-500 text-white shadow-lg scale-105'
+                    : 'bg-amber-900/50 text-amber-200 hover:bg-amber-800/50 border border-amber-700/50'}"
+                >
+                  ${n}人
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- 力士名入力 -->
+          <div class="bg-amber-950/50 border border-amber-700/50 rounded-2xl p-5 mb-6">
+            <h2 class="font-bold text-amber-300 mb-3">✍️ 力士名を入力（空欄はデフォルト名）</h2>
+            <div class="grid grid-cols-2 gap-2">
+              ${Array.from({ length: state.size }, (_, i) => `
+                <div class="relative">
+                  <span class="absolute left-2 top-1/2 -translate-y-1/2 text-amber-500 text-xs font-bold">${i+1}</span>
+                  <input
+                    type="text"
+                    class="name-input w-full bg-stone-800/80 border border-amber-700/40 rounded-lg pl-6 pr-2 py-2 text-sm text-white placeholder-amber-700 focus:outline-none focus:border-amber-400"
+                    placeholder="${escapeHtml(DEFAULT_NAMES_16[i] || `力士${i+1}`)}"
+                    maxlength="10"
+                    aria-label="${i+1}番目の力士名"
+                  >
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- 番付解説 -->
+          <div class="bg-amber-950/50 border border-amber-700/50 rounded-2xl p-5 mb-6">
+            <h2 class="font-bold text-amber-300 mb-3">📜 番付用語解説</h2>
+            <div class="grid grid-cols-2 gap-2 text-sm">
+              ${[
+                { rank: '横綱 (よこづな)', desc: '最高位。品格・実力・成績すべて最上' },
+                { rank: '大関 (おおぜき)', desc: '第2位。横綱昇進の目安は3場所33勝' },
+                { rank: '関脇 (せきわけ)', desc: '第3位。大関昇進の足がかりポジション' },
+                { rank: '小結 (こむすび)', desc: '第4位。三役の末席・活躍で関脇へ' },
+                { rank: '前頭 (まえがしら)', desc: '三役以下の平幕力士。幕内の主力層' },
+                { rank: '十両 (じゅうりょう)', desc: '関取の最低位。15日間取組がある' },
+              ].map(r => `
+                <div class="bg-stone-800/60 rounded-lg p-2">
+                  <div class="text-amber-400 font-bold text-xs">${escapeHtml(r.rank)}</div>
+                  <div class="text-amber-100/70 text-xs mt-0.5">${escapeHtml(r.desc)}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <button
+            onclick="startTournament()"
+            aria-label="トーナメントを開始する"
+            class="w-full bg-gradient-to-r from-amber-500 to-red-600 hover:from-amber-400 hover:to-red-500 rounded-xl py-4 text-xl font-bold shadow-lg transition"
+          >
+            🥊 場所開始！
+          </button>
+        </div>
+      `;
+    }
+
+    function renderTournament() {
+      const totalRounds = getTotalRounds(state.size);
+
+      return `
+        <div class="fade-in">
+          <div class="flex items-center justify-between mb-6">
+            <button onclick="resetToSetup()" aria-label="設定に戻る" class="bg-amber-900/50 border border-amber-700/50 rounded-lg px-3 py-1 text-sm hover:bg-amber-800/50 transition">← 設定に戻る</button>
+            <h1 class="text-xl font-bold text-amber-300">🏆 場所</h1>
+            <div class="text-sm text-amber-200">${state.size}人制</div>
+          </div>
+
+          ${state.bracket.map((round, roundIdx) => {
+            const roundName = getRoundName(roundIdx, totalRounds);
+            const isCurrentRound = roundIdx === state.currentRound;
+            const isPastRound = roundIdx < state.currentRound;
+
+            return `
+              <div class="mb-6 ${isPastRound ? 'opacity-60' : ''}">
+                <div class="flex items-center gap-3 mb-3">
+                  <div class="h-px flex-1 bg-amber-700/40"></div>
+                  <span class="text-amber-400 font-bold text-sm px-3 py-1 bg-amber-900/50 border border-amber-700/50 rounded-full">
+                    ⚔️ ${escapeHtml(roundName)}
+                  </span>
+                  <div class="h-px flex-1 bg-amber-700/40"></div>
+                </div>
+
+                <div class="grid gap-3 ${round.length > 4 ? 'grid-cols-2' : ''}">
+                  ${round.map((match, matchIdx) => `
+                    <div class="bg-amber-950/60 border border-amber-700/40 rounded-xl overflow-hidden">
+                      <div class="text-center text-xs text-amber-500 py-1 border-b border-amber-700/30">取組 ${matchIdx + 1}</div>
+                      ${['a', 'b'].map(side => {
+                        const wrestler = match[side];
+                        const isWinner = match.winner === wrestler;
+                        const isLoser = match.winner && match.winner !== wrestler;
+                        const canClick = isCurrentRound && !match.winner;
+
+                        let cls = 'match-cell p-3 flex items-center gap-2 ';
+                        if (isWinner) cls += 'bg-amber-500/30 ';
+                        else if (isLoser) cls += 'bg-stone-900/50 opacity-50 ';
+                        else if (canClick) cls += 'cursor-pointer hover:bg-amber-800/40 ';
+
+                        return `
+                          <div
+                            class="${cls}"
+                            ${canClick ? `onclick="selectWinner(${roundIdx}, ${matchIdx}, '${escapeHtml(wrestler)}')" role="button" aria-label="${escapeHtml(wrestler)}を勝者に選択"` : ''}
+                          >
+                            <span class="text-lg">${isWinner ? '🏅' : '🎌'}</span>
+                            <span class="font-bold ${isWinner ? 'text-amber-300' : 'text-amber-100'}">${escapeHtml(wrestler)}</span>
+                            ${isWinner ? '<span class="ml-auto text-amber-400 text-xs font-bold">勝利</span>' : ''}
+                            ${canClick ? '<span class="ml-auto text-amber-600 text-xs">← クリックで勝者</span>' : ''}
+                          </div>
+                        `;
+                      }).join('<div class="border-t border-amber-700/30 mx-3 text-center text-amber-600 text-xs py-0.5">VS</div>')}
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            `;
+          }).join('')}
+
+          ${state.currentRound < state.bracket.length ? `
+            <div class="mt-4 text-center text-amber-400/70 text-sm">
+              ${state.bracket[state.currentRound].every(m => m.winner) ? '全取組完了。次のラウンドへ進みます...' : '各取組の勝者をクリックしてください'}
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function renderResult() {
+      return `
+        <div class="fade-in text-center">
+          <div class="text-6xl mb-4 champion-anim inline-block">🏆</div>
+          <h2 class="text-2xl font-bold text-amber-300 mb-2">場所終了！</h2>
+          <div class="text-4xl font-bold text-yellow-300 mb-6">${escapeHtml(state.champion)}</div>
+          <div class="text-amber-200 text-lg mb-1">🎉 優勝！</div>
+          <div class="text-amber-100/70 text-sm mb-8">横綱昇進候補力士！</div>
+
+          <!-- トーナメント結果サマリ -->
+          <div class="bg-amber-950/60 border border-amber-700/50 rounded-2xl p-5 mb-6 text-left">
+            <h3 class="font-bold text-amber-300 mb-3 text-center">📋 全取組結果</h3>
+            ${state.bracket.map((round, rIdx) => {
+              const totalRounds = getTotalRounds(state.size);
+              return `
+                <div class="mb-3">
+                  <div class="text-xs text-amber-500 font-bold mb-1">${escapeHtml(getRoundName(rIdx, totalRounds))}</div>
+                  ${round.map(m => `
+                    <div class="text-sm text-amber-100 flex gap-2 mb-1">
+                      <span class="text-green-400">✓</span>
+                      <span><strong>${escapeHtml(m.winner)}</strong> vs ${escapeHtml(m.a === m.winner ? m.b : m.a)}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <button onclick="startTournament()" aria-label="同じメンバーで再抽選" class="bg-amber-800/60 border border-amber-700/50 hover:bg-amber-700/60 rounded-xl py-3 font-bold transition">🔄 再抽選</button>
+            <button onclick="resetToSetup()" aria-label="最初から設定しなおす" class="bg-gradient-to-r from-amber-500 to-red-600 hover:from-amber-400 hover:to-red-500 rounded-xl py-3 font-bold transition">🏠 最初から</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function setSize(n) {
+      state.size = n;
+      render();
+    }
+
+    function resetToSetup() {
+      state.phase = 'setup';
+      state.bracket = null;
+      state.champion = null;
+      render();
+    }
+
+    function render() {
+      const app = document.getElementById('app');
+      if (state.phase === 'setup') {
+        app.innerHTML = renderSetup();
+      } else if (state.phase === 'tournament') {
+        app.innerHTML = renderTournament();
+      } else {
+        app.innerHTML = renderResult();
+      }
+    }
+
+    render();
+  </script>
+</body>
+</html>
